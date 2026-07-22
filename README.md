@@ -42,9 +42,11 @@ cd ../project-claude
 agentmux claude
 ```
 
-The two folders may be the same working tree or separate Git worktrees/forks.
-AgentMux pairs the two terminal sessions; it does not silently replace either
-working directory.
+By default, both launchers use the folders they were started in. AgentMux does
+not create, select, or manage Git worktrees. Codex or Claude Code may create
+their own worktrees later when a task needs isolation. If the user explicitly
+starts the launchers in different folders, AgentMux preserves those paths while
+pairing the terminal sessions.
 
 In the common case, the first command creates a pending pair and the second
 command joins it automatically when there is exactly one compatible pair. If
@@ -52,10 +54,10 @@ there are several candidates, AgentMux must ask which pair to join or accept an
 explicit pair name. `agentmux status` should always show both resolved paths,
 branches, and session states.
 
-Shared-folder sessions see each other's file changes immediately and should
-avoid concurrent edits. Separate-folder sessions exchange messages immediately,
-but transfer code through explicit Git commits, patches, or cherry-picks rather
-than live filesystem synchronization.
+Sessions started in the same folder see each other's file changes immediately
+and should avoid concurrent edits. Sessions explicitly started in different
+folders exchange messages immediately, but AgentMux does not synchronize their
+files.
 
 ## Initial integration plan
 
