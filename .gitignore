@@ -1,9 +1,8 @@
 node_modules/
 dist/
-.agentmux/
+.redphone/
 .env
 .env.*
 !.env.example
 *.log
 .DS_Store
-

@@ -1,17 +1,40 @@
 {
-  "name": "agentmux",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Interactive messaging bridge between coding-agent terminals",
+  "name": "redphone",
+  "version": "0.1.0",
+  "description": "Two-way messaging bridge between Claude Code and Codex terminals — both stay interactive, agents collaborate via explicit send tools",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "bridge",
+    "mcp",
+    "channel",
+    "multi-agent",
+    "cli"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BeinerChes/redphone.git"
+  },
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "redphone": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "build": "tsc",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "smoke": "npm run build && node scripts/smoke.mjs",
+    "prepublishOnly": "npm run smoke"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",

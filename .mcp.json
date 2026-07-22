@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "redphone": {
+      "command": "node",
+      "args": ["./dist/main.js"]
+    }
+  }
+}

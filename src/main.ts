@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+import { randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import { ClaudeChannelAdapter } from "./adapters/claude-channel.js";
+import { CodexAdapter } from "./adapters/codex.js";
+import { codexBriefing } from "./briefing.js";
+import { CLAUDE_PEER, CODEX_PEER } from "./message.js";
+import { onlyCodexUrl, readPair, updatePair } from "./pairs.js";
+import { Router } from "./router.js";
+
+// stdout is the MCP transport to Claude Code — all logging goes to stderr.
+const log = (line: string) => process.stderr.write(`[redphone] ${line}\n`);
+
+function envInt(name: string): number | undefined {
+  const raw = process.env[name];
+  if (!raw) return undefined;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+// No caps by default: long agent-to-agent sessions (hundreds of turns) are
+// the intended use. Both limits are opt-in via env.
+const maxHops = envInt("REDPHONE_MAX_HOPS");
+const maxPerMinute = envInt("REDPHONE_MAX_PER_MINUTE");
+const router = new Router({
+  log,
+  ...(maxHops !== undefined ? { maxHops } : {}),
+  ...(maxPerMinute !== undefined ? { maxPerConversationPerMinute: maxPerMinute } : {}),
+});
+
+// Codex endpoint, most specific first: explicit env URL, the launcher's pair
+// (re-read on every reconnect so a codex side that appears later is picked
+// up), or the only pair that has a codex side.
+const envUrl = process.env["REDPHONE_CODEX_URL"];
+const pairName = process.env["REDPHONE_PAIR"];
+const resolveUrl = (): string | undefined => {
+  if (envUrl) return envUrl;
+  if (pairName !== undefined) return readPair(pairName)?.codex?.url;
+  return onlyCodexUrl();
+};
+const codexThread = process.env["REDPHONE_CODEX_THREAD"];
+
+let shuttingDown = false;
+const shutdown = (reason: string) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  log(`${reason}, shutting down`);
+  if (pairName !== undefined) {
+    try {
+      updatePair(pairName, (pair) => {
+        if (pair.bridge?.pid === process.pid) delete pair.bridge;
+      });
+    } catch {
+      // best effort
+    }
+  }
+  void router.stop().finally(() => process.exit(0));
+};
+
+const claude = new ClaudeChannelAdapter({
+  peers: [CODEX_PEER],
+  onClose: () => shutdown("claude session closed"),
+});
+const codex = new CodexAdapter({
+  resolveUrl,
+  ...(codexThread !== undefined ? { threadId: codexThread } : {}),
+  briefing: codexBriefing(),
+  // The codex launcher briefs the thread at session start; only brief from
+  // here when that didn't happen (manual/env setups).
+  shouldBrief: (threadId) =>
+    pairName === undefined || readPair(pairName)?.codex?.briefedThreadId !== threadId,
+});
+
+router.register(claude);
+router.register(codex);
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => shutdown(signal));
+}
+
+await router.start();
+
+// Local HTTP ingress for the codex-side send_to_claude tool. Codex messages
+// cross the bridge only through here — deliberate tool calls, never codex's
+// ordinary replies. The bearer token (published via the pair file, which is
+// user-readable only) keeps other local users off the port.
+const token = randomBytes(16).toString("hex");
+const ingress = createServer((req, res) => {
+  const respond = (status: number, payload: unknown) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(payload));
+  };
+  if (req.method !== "POST" || req.url !== "/send") {
+    respond(404, { ok: false, reason: "POST /send only" });
+    return;
+  }
+  if (req.headers.authorization !== `Bearer ${token}`) {
+    respond(403, { ok: false, reason: "bad token" });
+    return;
+  }
+  let body = "";
+  req.on("data", (chunk: Buffer) => (body += chunk.toString()));
+  req.on("end", () => {
+    let parsed: { text?: unknown; reply_to?: unknown };
+    try {
+      parsed = JSON.parse(body) as { text?: unknown; reply_to?: unknown };
+    } catch {
+      respond(400, { ok: false, reason: "invalid JSON" });
+      return;
+    }
+    if (typeof parsed.text !== "string" || parsed.text === "") {
+      respond(400, { ok: false, reason: "text required" });
+      return;
+    }
+    const replyTo =
+      typeof parsed.reply_to === "string" ? parsed.reply_to : codex.takeReplyContext();
+    const result = router.submit({
+      from: CODEX_PEER,
+      to: CLAUDE_PEER,
+      body: parsed.text,
+      ...(replyTo !== undefined ? { replyTo } : {}),
+    });
+    if (result.ok) respond(200, { ok: true, msgId: result.message.id });
+    else respond(409, { ok: false, reason: result.reason });
+  });
+});
+await new Promise<void>((resolve) => ingress.listen(0, "127.0.0.1", resolve));
+const address = ingress.address();
+const ingressUrl =
+  typeof address === "object" && address !== null ? `http://127.0.0.1:${address.port}` : undefined;
+if (ingressUrl !== undefined && pairName !== undefined) {
+  updatePair(pairName, (pair) => {
+    pair.bridge = { url: ingressUrl, token, pid: process.pid };
+  });
+}
+
+log(
+  `bridging claude <-> codex (${pairName !== undefined ? `pair "${pairName}"` : (resolveUrl() ?? "no codex endpoint yet")}` +
+    `${ingressUrl !== undefined ? `, codex tool ingress ${ingressUrl}` : ""})`,
+);
