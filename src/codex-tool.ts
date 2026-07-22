@@ -14,13 +14,21 @@ import { onlyBridge, readPair } from "./pairs.js";
 
 function findBridge(): PairBridge | { error: string } {
   const name = process.env["REDPHONE_PAIR"];
-  const bridge = name !== undefined ? readPair(name)?.bridge : onlyBridge();
+  const sessionId = process.env["REDPHONE_SESSION_ID"];
+  const pair = name !== undefined ? readPair(name) : undefined;
+  if (sessionId !== undefined && pair?.sessionId !== sessionId) {
+    return { error: "this redphone session was replaced; restart the codex side" };
+  }
+  const bridge = name !== undefined ? pair?.bridge : onlyBridge();
   if (!bridge) {
     return {
       error:
         "claude side is not connected — the bridge registers itself when " +
         "`redphone claude` is running in the paired folder.",
     };
+  }
+  if (sessionId !== undefined && bridge.sessionId !== sessionId) {
+    return { error: "the claude bridge belongs to a different redphone session" };
   }
   return bridge;
 }

@@ -15,12 +15,41 @@ export type { ClaudeChannelOptions } from "./adapters/claude-channel.js";
 export { CodexAdapter } from "./adapters/codex.js";
 export type { CodexAdapterOptions } from "./adapters/codex.js";
 export {
+  PairInUseError,
+  PairNameError,
+  PairSessionError,
+  beginPairSession,
+  claimRole,
   redphoneHome,
   choosePair,
   deletePair,
   listPairs,
+  newOwnerId,
+  newSessionId,
   readPair,
+  registerBridge,
+  removeBridge,
   removeRole,
   savePair,
+  updateOwnedRole,
+  updatePair,
+  validatePairName,
+  validateSessionId,
 } from "./pairs.js";
-export type { Pair, PairRole, PairRoleName } from "./pairs.js";
+export type { Pair, PairBridge, PairOwner, PairRole, PairRoleName } from "./pairs.js";
+export {
+  preflightCommands,
+  requireCommand,
+  resolveCommand,
+  runForeground,
+  spawnCommand,
+  terminateProcessTree,
+} from "./process.js";
+export type {
+  CommandPreflight,
+  ResolveCommandOptions,
+  ResolvedCommand,
+  SafeSpawnOptions,
+} from "./process.js";
+export { pruneStalePairs, stopPair } from "./lifecycle.js";
+export type { LifecycleReport } from "./lifecycle.js";

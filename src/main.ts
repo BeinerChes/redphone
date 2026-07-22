@@ -5,7 +5,17 @@ import { ClaudeChannelAdapter } from "./adapters/claude-channel.js";
 import { CodexAdapter } from "./adapters/codex.js";
 import { codexBriefing } from "./briefing.js";
 import { CLAUDE_PEER, CODEX_PEER } from "./message.js";
-import { onlyCodexUrl, readPair, updatePair } from "./pairs.js";
+import {
+  claimRole,
+  newOwnerId,
+  newSessionId,
+  onlyCodexUrl,
+  readPair,
+  registerBridge,
+  removeBridge,
+  removeRole,
+} from "./pairs.js";
+import type { PairOwner } from "./pairs.js";
 import { Router } from "./router.js";
 
 // stdout is the MCP transport to Claude Code — all logging goes to stderr.
@@ -33,9 +43,38 @@ const router = new Router({
 // up), or the only pair that has a codex side.
 const envUrl = process.env["REDPHONE_CODEX_URL"];
 const pairName = process.env["REDPHONE_PAIR"];
+const sessionId = process.env["REDPHONE_SESSION_ID"];
+const ownerId = process.env["REDPHONE_OWNER_ID"];
+let pairOwner: PairOwner | undefined =
+  sessionId !== undefined && ownerId !== undefined ? { sessionId, ownerId } : undefined;
+let ownsClaudeRole = false;
+if ((sessionId === undefined) !== (ownerId === undefined)) {
+  throw new Error("REDPHONE_SESSION_ID and REDPHONE_OWNER_ID must be provided together");
+}
+if (pairName !== undefined && pairOwner === undefined) {
+  const selected = readPair(pairName);
+  pairOwner = { sessionId: selected?.sessionId ?? newSessionId(), ownerId: newOwnerId() };
+  claimRole(pairName, pairOwner.sessionId, "claude", {
+    cwd: process.cwd(),
+    joinedAt: new Date().toISOString(),
+    pid: process.pid,
+    ownerId: pairOwner.ownerId,
+  });
+  ownsClaudeRole = true;
+}
+if (pairName !== undefined && pairOwner !== undefined) {
+  const selected = readPair(pairName);
+  if (selected?.sessionId !== pairOwner.sessionId || selected.claude?.ownerId !== pairOwner.ownerId) {
+    throw new Error(`pair ${JSON.stringify(pairName)} is not owned by this Claude launcher`);
+  }
+}
 const resolveUrl = (): string | undefined => {
   if (envUrl) return envUrl;
-  if (pairName !== undefined) return readPair(pairName)?.codex?.url;
+  if (pairName !== undefined) {
+    const pair = readPair(pairName);
+    if (pairOwner !== undefined && pair?.sessionId !== pairOwner.sessionId) return undefined;
+    return pair?.codex?.url;
+  }
   return onlyCodexUrl();
 };
 const codexThread = process.env["REDPHONE_CODEX_THREAD"];
@@ -45,11 +84,10 @@ const shutdown = (reason: string) => {
   if (shuttingDown) return;
   shuttingDown = true;
   log(`${reason}, shutting down`);
-  if (pairName !== undefined) {
+  if (pairName !== undefined && pairOwner !== undefined) {
     try {
-      updatePair(pairName, (pair) => {
-        if (pair.bridge?.pid === process.pid) delete pair.bridge;
-      });
+      removeBridge(pairName, pairOwner, process.pid);
+      if (ownsClaudeRole) removeRole(pairName, "claude", pairOwner);
     } catch {
       // best effort
     }
@@ -67,8 +105,12 @@ const codex = new CodexAdapter({
   briefing: codexBriefing(),
   // The codex launcher briefs the thread at session start; only brief from
   // here when that didn't happen (manual/env setups).
-  shouldBrief: (threadId) =>
-    pairName === undefined || readPair(pairName)?.codex?.briefedThreadId !== threadId,
+  shouldBrief: (threadId) => {
+    if (pairName === undefined) return true;
+    const pair = readPair(pairName);
+    if (pairOwner !== undefined && pair?.sessionId !== pairOwner.sessionId) return true;
+    return pair?.codex?.briefedThreadId !== threadId;
+  },
 });
 
 router.register(claude);
@@ -128,10 +170,11 @@ await new Promise<void>((resolve) => ingress.listen(0, "127.0.0.1", resolve));
 const address = ingress.address();
 const ingressUrl =
   typeof address === "object" && address !== null ? `http://127.0.0.1:${address.port}` : undefined;
-if (ingressUrl !== undefined && pairName !== undefined) {
-  updatePair(pairName, (pair) => {
-    pair.bridge = { url: ingressUrl, token, pid: process.pid };
-  });
+if (ingressUrl !== undefined && pairName !== undefined && pairOwner !== undefined) {
+  const registered = registerBridge(pairName, pairOwner, { url: ingressUrl, token, pid: process.pid });
+  if (registered === undefined) {
+    throw new Error(`pair ${JSON.stringify(pairName)} was replaced before its bridge registered`);
+  }
 }
 
 log(

@@ -99,15 +99,26 @@ const codexItem = (item) =>
 const HOME = mkdtempSync(join(tmpdir(), "redphone-smoke-"));
 mkdirSync(join(HOME, "pairs"), { recursive: true });
 const pairFile = join(HOME, "pairs", "smoke.json");
+const SESSION_ID = "11111111-1111-4111-8111-111111111111";
+const OWNER_ID = "22222222-2222-4222-8222-222222222222";
 writeFileSync(
   pairFile,
   JSON.stringify({
     name: "smoke",
     createdAt: "x",
+    sessionId: SESSION_ID,
     codex: { cwd: "/tmp", joinedAt: "x", url: `ws://127.0.0.1:${port}` },
+    claude: { cwd: "/tmp", joinedAt: "x", ownerId: OWNER_ID },
   }),
 );
-const env = { ...process.env, REDPHONE_HOME: HOME, REDPHONE_PAIR: "smoke", REDPHONE_MAX_HOPS: "2" };
+const env = {
+  ...process.env,
+  REDPHONE_HOME: HOME,
+  REDPHONE_PAIR: "smoke",
+  REDPHONE_SESSION_ID: SESSION_ID,
+  REDPHONE_OWNER_ID: OWNER_ID,
+  REDPHONE_MAX_HOPS: "2",
+};
 
 // --- MCP-over-stdio helper (used for both the bridge and the codex tool) -----
 function mcpClient(child) {

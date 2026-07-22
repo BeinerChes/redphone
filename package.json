@@ -34,16 +34,21 @@
   "scripts": {
     "build": "tsc",
     "check": "tsc --noEmit",
+    "test": "npm run build && node --test",
     "smoke": "npm run build && node scripts/smoke.mjs",
-    "prepublishOnly": "npm run smoke"
+    "prepublishOnly": "npm test && npm run smoke"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "cross-spawn": "^7.0.6",
+    "proper-lockfile": "^4.1.2",
     "ws": "^8.21.1",
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@types/cross-spawn": "^6.0.6",
     "@types/node": "^26.1.1",
+    "@types/proper-lockfile": "^4.1.4",
     "@types/ws": "^8.18.1",
     "typescript": "^7.0.2"
   }

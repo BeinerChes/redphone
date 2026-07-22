@@ -27,8 +27,12 @@ cd my-project
 redphone start
 ```
 
-Redphone opens a Claude Code window and a Codex window via Terminal.app or
-iTerm2 on macOS, already paired.
+Redphone keeps the current terminal for Claude and opens Codex beside it when
+run in Windows Terminal (split pane) or tmux. From PowerShell, cmd, or an
+integrated Windows shell, it opens a new Windows Terminal window for Codex.
+On macOS it preserves the two-window Terminal.app/iTerm2 behavior. If no
+supported terminal host is installed, Redphone prints a correctly quoted
+command for the one additional terminal you need.
 
 Want each agent in a different folder?
 
@@ -38,6 +42,10 @@ redphone start --codex-dir ../project-codex --claude-dir ../project-claude
 
 Prefer to open the terminals yourself? Run `redphone codex` and
 `redphone claude` in separate windows, in either order.
+
+Inspect or stop a named session with `redphone status` and
+`redphone stop --pair <name>`. `redphone prune` removes stale owned sessions
+left by an unclean exit.
 
 ## Collaborate
 

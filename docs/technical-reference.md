@@ -5,9 +5,15 @@ For what Redphone is and how to get started, see the [README](../README.md).
 
 ## Launching and pairing
 
-`redphone start` opens two terminal windows (Terminal.app or iTerm2): one
-running `redphone codex`, the other running `redphone claude`. Use
-`--codex-dir` and `--claude-dir` to give them different working folders.
+`redphone start` preflights both native CLIs and persists a new session owner
+before launching either side. In Windows Terminal it splits the current window
+for Codex and runs Claude inline in the original pane. From another native
+Windows host (PowerShell, cmd, or an integrated terminal), it opens Codex in a
+new Windows Terminal window. tmux uses the split/inline model, and macOS
+preserves the existing two-window Terminal.app or iTerm2 behavior. Hosts
+without a supported terminal launcher print one shell-native command for the
+additional terminal. Use `--codex-dir` and `--claude-dir` to give the agents
+different working folders.
 
 The commands also work independently, in either order. `redphone codex`
 starts a `codex app-server` on a free localhost port, opens the Codex TUI
@@ -70,9 +76,12 @@ added later.
   injected message; a human typing in the Codex TUI resets the chain), so
   hop counts stay meaningful — but nothing is dropped unless an opt-in cap
   (`REDPHONE_MAX_HOPS`, `REDPHONE_MAX_PER_MINUTE`) is set.
-- **Launcher** (`src/cli.ts`) and **pair registry** (`src/pairs.ts`): the
-  `redphone codex|claude|status` commands and the `~/.redphone/pairs/*.json`
-  state that connects them.
+- **Launcher** (`src/cli.ts`), **process runner** (`src/process.ts`), and
+  **pair registry** (`src/pairs.ts`): PATH/PATHEXT-aware argv-only process
+  execution plus the `redphone start|codex|claude|stop|prune|status` commands.
+  Pair mutations use a per-pair inter-process lock and atomic replacement;
+  session and launcher owner IDs prevent stale cleanup from touching a newer
+  generation.
 
 ## Folder-scoped sessions
 
@@ -92,6 +101,13 @@ there are several candidates, Redphone asks which pair to join via an explicit
 `--pair <name>`. `redphone status` shows both resolved paths, branches, and
 session states. Pair state lives in `~/.redphone/` (override with
 `REDPHONE_HOME`).
+
+Explicit pair names use a portable 1–64 character allow-list (letters, digits,
+dot, underscore, and dash, beginning with a letter or digit). Invalid names are
+rejected instead of rewritten. Generated Claude configuration files are unique
+to the managed session. User-facing MCP entry names use the first eight UUID
+characters (for example, `redphone-54d6ac6c`), while registry ownership and
+cleanup continue to use the full session and owner UUIDs.
 
 Sessions started in the same folder see each other's file changes immediately
 and should avoid concurrent edits. Sessions explicitly started in different
