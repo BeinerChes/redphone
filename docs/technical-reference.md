@@ -62,8 +62,13 @@ added later.
   bridge briefing into the thread's model-visible history as a developer
   message (`thread/inject_items` — no turn started, no AGENTS.md/CLAUDE.md
   edits needed, seamless on existing projects). Outbound messages then carry
-  only the short `[claude via redphone]` sender label; if codex is mid-turn,
-  delivery fails and is retried on `turn/completed`.
+  only the short `[claude via redphone]` sender label. The adapter learns the
+  active turn from `thread/resume` plus `turn/started`/`turn/completed`: it uses
+  `turn/steer` to add a message to work already in progress without interrupting
+  or replacing that work, and `turn/start` while the thread is idle. If
+  completion races the steer, the app-server's explicit no-active-turn or
+  expected-turn-mismatch rejection permits one safe `turn/start` fallback;
+  ambiguous transport failures stay queued for retry.
 - **Codex send tool** (`src/codex-tool.ts`): a small MCP server the launcher
   registers on the paired app-server via `-c mcp_servers...` overrides
   (scoped to that app-server, not the user's global codex config). It gives
@@ -152,11 +157,16 @@ flag is still required to run it.
   with the channel flag, events drop silently.
 - Events queue while Claude is busy and are delivered together on the next
   turn.
+- Delivery is at-least-once across an ambiguous app-server transport failure.
+  Redphone supplies its message id as `clientUserMessageId` for correlation,
+  but codex-cli 0.147.0 does not deduplicate on that field; if acceptance
+  succeeds and its response is lost, a later router retry can deliver a
+  duplicate.
 - The app-server protocol is experimental on the Codex side too; the adapter
-  and the MCP tool registration are verified against codex-cli 0.145.0.
+  and the MCP tool registration are verified against codex-cli 0.147.0.
 - The protocol has `DynamicToolSpec`/`item/tool/call` scaffolding that would
   let the bridge register the send tool directly over its WebSocket
-  connection (no MCP shim); in 0.145.0 no client request carries a
+  connection (no MCP shim); in 0.147.0 no client request carries a
   `dynamicTools` field yet, so the MCP route is used. Worth rechecking on
   codex upgrades.
 
@@ -165,5 +175,6 @@ flag is still required to run it.
 ```bash
 npm run check   # type-check
 npm run build   # compile to dist/
+npm test        # unit and in-process protocol tests
 npm run smoke   # end-to-end test: fake app-server + fake MCP client
 ```

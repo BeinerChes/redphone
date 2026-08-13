@@ -31,6 +31,29 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
+class AppServerError extends Error {
+  readonly code: unknown;
+  readonly serverMessage: string;
+  readonly data: unknown;
+
+  constructor(code: unknown, message: unknown, data: unknown) {
+    const serverMessage = String(message);
+    super(`app-server error ${String(code)}: ${serverMessage}`);
+    this.name = "AppServerError";
+    this.code = code;
+    this.serverMessage = serverMessage;
+    this.data = data;
+  }
+}
+
+function isTurnStateRace(error: unknown): error is AppServerError {
+  if (!(error instanceof AppServerError) || error.code !== -32600) return false;
+  return (
+    error.serverMessage === "no active turn to steer" ||
+    /^expected active turn id `[^`]+` but found `[^`]+`$/.test(error.serverMessage)
+  );
+}
+
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_BACKOFF_MS = 30_000;
 const DISCOVER_POLL_MS = 1500;
@@ -57,10 +80,11 @@ function extractText(content: unknown): string {
 
 /**
  * WebSocket client for `codex app-server` speaking its v2 JSON-RPC protocol
- * (verified against codex-cli 0.145.0 via `codex app-server
+ * (verified against codex-cli 0.147.0 via `codex app-server
  * generate-json-schema`). Joins the same running thread the Codex TUI has
  * open (`codex --remote <url>`), forwards the agent's completed messages to
- * the router, and injects bridged messages with `turn/start`.
+ * the router, and injects bridged messages with `turn/start` or, while Codex
+ * is working, `turn/steer`.
  */
 export class CodexAdapter implements PeerAdapter {
   readonly name = CODEX_PEER;
@@ -72,6 +96,13 @@ export class CodexAdapter implements PeerAdapter {
   private nextRequestId = 1;
   private readonly pending = new Map<number, Pending>();
   private threadId: string | undefined;
+  /** Active turn reported by the app-server. This includes turns the human
+   * starts in the TUI, not only turns redphone starts itself. */
+  private activeTurnId: string | undefined;
+  /** Advances whenever observed turn state may have changed. Prevents a
+   * thread/resume snapshot or turn/start response from overwriting a newer
+   * lifecycle notification. */
+  private turnStateVersion = 0;
   private joined = false;
   private loggedWaiting = false;
   /** Threads that already got the one-time bridge briefing. */
@@ -102,12 +133,34 @@ export class CodexAdapter implements PeerAdapter {
     if (!this.connected || !this.threadId) throw new Error("not joined to a codex thread");
     const inline =
       this.pendingInlineBriefing !== undefined ? `\n\n[${this.pendingInlineBriefing}]` : "";
-    // Fails while codex is mid-turn; the router requeues and we retry on the
-    // turn/completed notification.
-    await this.request("turn/start", {
+    const input = [{ type: "text", text: senderLabel(message.from) + message.body + inline }];
+    const params = {
       threadId: this.threadId,
-      input: [{ type: "text", text: senderLabel(message.from) + message.body + inline }],
-    });
+      clientUserMessageId: message.id,
+      input,
+    };
+
+    const expectedTurnId = this.activeTurnId;
+    if (expectedTurnId !== undefined) {
+      try {
+        await this.request("turn/steer", { ...params, expectedTurnId });
+      } catch (error) {
+        // A completion or replacement can race the request. These two
+        // server rejections guarantee the steer was not applied, so one
+        // turn/start fallback is safe. Timeouts and socket failures are
+        // ambiguous and deliberately bubble up for the router to requeue.
+        if (!isTurnStateRace(error)) throw error;
+        if (this.activeTurnId === expectedTurnId) {
+          this.activeTurnId = undefined;
+          this.turnStateVersion++;
+        }
+        this.ctx?.log(`turn/steer rejected (${error.serverMessage}); falling back to turn/start`);
+        await this.startTurn(params);
+      }
+    } else {
+      await this.startTurn(params);
+    }
+
     this.pendingInlineBriefing = undefined;
     this.chainTail = message.id;
   }
@@ -149,6 +202,8 @@ export class CodexAdapter implements PeerAdapter {
 
     ws.on("close", () => {
       this.joined = false;
+      this.activeTurnId = undefined;
+      this.turnStateVersion++;
       if (this.options.threadId === undefined) this.threadId = undefined;
       this.rejectPending(new Error("connection closed"));
       if (this.stopped) return;
@@ -184,7 +239,23 @@ export class CodexAdapter implements PeerAdapter {
     }
     if (threadId === undefined || !this.live(ws)) return;
 
-    await this.request("thread/resume", { threadId });
+    this.threadId = threadId;
+    this.activeTurnId = undefined;
+    this.turnStateVersion++;
+    const resumeVersion = this.turnStateVersion;
+    const resumed = (await this.request("thread/resume", { threadId })) as {
+      thread?: { turns?: Array<{ id?: unknown; status?: unknown }> };
+    };
+    if (this.turnStateVersion === resumeVersion) {
+      const turns = resumed.thread?.turns ?? [];
+      const active = [...turns]
+        .reverse()
+        .find((turn) => turn.status === "inProgress" && typeof turn.id === "string");
+      if (typeof active?.id === "string") {
+        this.activeTurnId = active.id;
+        this.turnStateVersion++;
+      }
+    }
 
     // One-time briefing, appended to the thread's model-visible history
     // without starting a turn — codex learns how the bridge works at pairing
@@ -213,7 +284,6 @@ export class CodexAdapter implements PeerAdapter {
       this.introducedThreads.add(threadId);
     }
 
-    this.threadId = threadId;
     this.joined = true;
     this.backoffMs = 1000;
     ctx.log(`joined codex thread ${threadId}`);
@@ -235,7 +305,7 @@ export class CodexAdapter implements PeerAdapter {
     const msg = frame as {
       id?: unknown;
       result?: unknown;
-      error?: { code?: unknown; message?: unknown };
+      error?: { code?: unknown; message?: unknown; data?: unknown };
       method?: unknown;
       params?: unknown;
     };
@@ -246,7 +316,7 @@ export class CodexAdapter implements PeerAdapter {
       this.pending.delete(msg.id);
       clearTimeout(pending.timer);
       if (msg.error !== undefined) {
-        pending.reject(new Error(`app-server error ${String(msg.error.code)}: ${String(msg.error.message)}`));
+        pending.reject(new AppServerError(msg.error.code, msg.error.message, msg.error.data));
       } else {
         pending.resolve(msg.result);
       }
@@ -267,8 +337,23 @@ export class CodexAdapter implements PeerAdapter {
   }
 
   private onNotification(method: string, params: unknown, ctx: AdapterContext): void {
+    if (method === "turn/started") {
+      const p = params as { threadId?: unknown; turn?: { id?: unknown } };
+      if (p?.threadId !== this.threadId || typeof p.turn?.id !== "string") return;
+      this.activeTurnId = p.turn.id;
+      this.turnStateVersion++;
+      return;
+    }
+
     if (method === "turn/completed") {
+      const p = params as { threadId?: unknown; turn?: { id?: unknown } };
+      if (p?.threadId === this.threadId && typeof p.turn?.id === "string") {
+        if (this.activeTurnId === p.turn.id) this.activeTurnId = undefined;
+        this.turnStateVersion++;
+      }
       // Codex finished a turn; retry anything queued while it was busy.
+      // Keep this signal unconditional for forward compatibility with any
+      // notification shape changes; only state mutation requires v2 fields.
       ctx.notifyReady();
       return;
     }
@@ -307,6 +392,25 @@ export class CodexAdapter implements PeerAdapter {
         }
       });
     });
+  }
+
+  private async startTurn(params: unknown): Promise<void> {
+    const startVersion = this.turnStateVersion;
+    const result = (await this.request("turn/start", params)) as {
+      turn?: { id?: unknown; status?: unknown };
+    };
+    // Normally turn/started arrives first and wins through the version guard.
+    // The response closes the brief window before that notification (and
+    // supports servers that omit it) without reviving a turn that completed
+    // while this request was in flight.
+    if (
+      this.turnStateVersion === startVersion &&
+      result.turn?.status === "inProgress" &&
+      typeof result.turn.id === "string"
+    ) {
+      this.activeTurnId = result.turn.id;
+      this.turnStateVersion++;
+    }
   }
 
   private notifyServer(method: string, params: unknown): void {

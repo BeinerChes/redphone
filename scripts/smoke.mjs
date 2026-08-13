@@ -68,6 +68,7 @@ wss.on("connection", (ws) => {
         "thread/resume": { thread: { id: THREAD } },
         "thread/inject_items": {},
         "turn/start": { turn: { id: `turn-${frame.id}` } },
+        "turn/steer": { turnId: frame.params.expectedTurnId },
       };
       const result = results[frame.method];
       if (result === undefined) fail(`fake server got unexpected request ${frame.method}`);
@@ -92,6 +93,14 @@ const codexItem = (item) =>
       jsonrpc: "2.0",
       method: "item/completed",
       params: { threadId: THREAD, turnId: "t", completedAtMs: 0, item: { id: "i", ...item } },
+    }),
+  );
+const codexTurnStarted = (turnId) =>
+  codexSocket.send(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      method: "turn/started",
+      params: { threadId: THREAD, turn: { id: turnId, status: "inProgress", items: [] } },
     }),
   );
 
@@ -192,6 +201,7 @@ const injected = turn.params.input?.[0]?.text ?? "";
 if (turn.params.threadId !== THREAD || injected !== "[claude via redphone] hi codex") {
   fail(`message should carry only the short label: ${JSON.stringify(turn.params)}`);
 }
+codexTurnStarted("active-turn");
 console.log("ok: bridged message carries only the short sender label");
 
 // --- 4. codex -> claude goes through the send_to_claude MCP tool -------------
@@ -226,12 +236,18 @@ console.log("ok: ordinary codex replies stay out of the bridge");
 
 // --- 6. opt-in hop cap works when explicitly set (REDPHONE_MAX_HOPS=2) -------
 const second = await sendTool({ to: "codex", text: "hop 2", reply_to: note.params.meta.msg_id });
-await nextWsFrame((f) => f.method === "turn/start");
+const steered = await nextWsFrame((f) => f.method === "turn/steer");
+if (
+  steered.params.expectedTurnId !== "active-turn" ||
+  steered.params.input?.[0]?.text !== "[claude via redphone] hop 2"
+) {
+  fail(`active Codex turn should receive a labeled steer: ${JSON.stringify(steered.params)}`);
+}
 const blocked = await sendTool({ to: "codex", text: "hop 3", reply_to: msgId(second) });
 if (!blocked.result.isError || !blocked.result.content[0].text.includes("hop limit")) {
   fail(`hop limit not enforced: ${JSON.stringify(blocked.result)}`);
 }
-console.log("ok: opt-in hop cap cut the reply chain");
+console.log("ok: active Codex turn was steered and the opt-in hop cap cut the reply chain");
 
 // --- 7. human typing in the codex TUI resets the chain -----------------------
 codexItem({ type: "userMessage", content: [{ type: "text", text: "human note" }] });
