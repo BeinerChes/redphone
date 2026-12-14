@@ -7,6 +7,7 @@ import {
 import type { AdapterContext, PeerAdapter } from "../adapter.js";
 import type { AgentMessage } from "../message.js";
 import { CLAUDE_PEER } from "../message.js";
+import { REDPHONE_VERSION } from "../version.js";
 
 export interface ClaudeChannelOptions {
   /** Peer ids Claude can address with the send tool, e.g. ["codex"]. */
@@ -31,8 +32,8 @@ const INSTRUCTIONS = (peers: string[]) =>
  * stdio that declares the claude/channel capability, pushes peer messages
  * into the live session as notifications, and exposes a `send` reply tool.
  *
- * Claude Code spawns this process itself, so `connected` is true from
- * start() until the transport closes.
+ * Wait for the client's initialized notification before sending events.
+ * This confirms transport readiness only. Claude does not acknowledge events.
  */
 export class ClaudeChannelAdapter implements PeerAdapter {
   readonly name = CLAUDE_PEER;
@@ -50,7 +51,7 @@ export class ClaudeChannelAdapter implements PeerAdapter {
 
   async start(ctx: AdapterContext): Promise<void> {
     const mcp = new Server(
-      { name: "redphone", version: "0.1.0" },
+      { name: "redphone", version: REDPHONE_VERSION },
       {
         capabilities: {
           // Presence of this key is what registers the channel listener.
@@ -129,10 +130,14 @@ export class ClaudeChannelAdapter implements PeerAdapter {
     process.stdin.on("end", handleClose);
     process.stdin.on("close", handleClose);
 
-    await mcp.connect(new StdioServerTransport());
     this.mcp = mcp;
-    this.open = true;
-    ctx.log("channel connected over stdio");
+    mcp.oninitialized = () => {
+      if (closed) return;
+      this.open = true;
+      ctx.notifyReady();
+      ctx.log("channel transport initialized over stdio");
+    };
+    await mcp.connect(new StdioServerTransport());
   }
 
   async deliver(message: AgentMessage): Promise<void> {

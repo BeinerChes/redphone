@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import WebSocket from "ws";
 import { codexBriefing } from "./briefing.js";
+import { REDPHONE_VERSION } from "./version.js";
 import type { Pair, PairRoleName } from "./pairs.js";
 import {
   PairSessionError,
@@ -58,6 +59,7 @@ const USAGE = `Usage:
   redphone stop    --pair <name>                     stop one owned pair deterministically
   redphone prune                                      remove stale owned sessions
   redphone status                                    show pairs, folders, branches
+  redphone --version                                 print the installed version
 `;
 
 const say = (line: string) => process.stderr.write(`[redphone] ${line}\n`);
@@ -180,7 +182,7 @@ async function briefCodexThread(
       });
 
     await request("initialize", {
-      clientInfo: { name: "redphone-launcher", version: "0.1.0" },
+      clientInfo: { name: "redphone-launcher", version: REDPHONE_VERSION },
       capabilities: { experimentalApi: true },
     });
     ws.send(JSON.stringify({ jsonrpc: "2.0", method: "initialized", params: {} }));
@@ -658,10 +660,15 @@ const { values, positionals } = parseArgs({
     "claude-dir": { type: "string" },
     print: { type: "boolean" },
     help: { type: "boolean", short: "h" },
+    version: { type: "boolean", short: "v" },
   },
 });
 
 const command = positionals[0];
+if (values.version) {
+  console.log(REDPHONE_VERSION);
+  process.exit(0);
+}
 if (values.help === true || command === undefined) {
   process.stderr.write(USAGE);
   process.exit(command === undefined ? 1 : 0);

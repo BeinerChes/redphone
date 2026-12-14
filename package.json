@@ -1,6 +1,6 @@
 {
   "name": "redphone",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Two-way messaging bridge between Claude Code and Codex terminals — both stay interactive, agents collaborate via explicit send tools",
   "keywords": [
     "claude-code",

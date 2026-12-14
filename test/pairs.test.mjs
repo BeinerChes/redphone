@@ -80,6 +80,23 @@ test("bridge registration and cleanup require the owning Claude launcher", () =>
   assert.equal(readPair("bridge")?.bridge, undefined);
 });
 
+test("a bridge can replace a dead process, and late cleanup cannot erase the live route", () => {
+  process.env.REDPHONE_HOME = freshHome();
+  const { sessionId } = beginPairSession("restart");
+  const owner = { sessionId, ownerId: newOwnerId() };
+  claimRole("restart", sessionId, "claude", {
+    cwd: process.cwd(), joinedAt: "now", ownerId: owner.ownerId,
+  });
+  const stale = { url: "http://127.0.0.1:1", token: "old", pid: 2_147_483_647 };
+  const live = { url: "http://127.0.0.1:2", token: "new", pid: process.pid };
+  assert.ok(registerBridge("restart", owner, stale));
+  assert.ok(registerBridge("restart", owner, live));
+  assert.ok(registerBridge("restart", owner, live));
+  assert.throws(() => registerBridge("restart", owner, stale), PairInUseError);
+  assert.equal(removeBridge("restart", owner, stale.pid), false);
+  assert.deepEqual(readPair("restart").bridge, { ...owner, ...live });
+});
+
 test("concurrent registry writers retain every field and leave one valid JSON file", async () => {
   const home = freshHome();
   process.env.REDPHONE_HOME = home;

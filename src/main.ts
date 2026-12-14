@@ -6,6 +6,7 @@ import { CodexAdapter } from "./adapters/codex.js";
 import { codexBriefing } from "./briefing.js";
 import { CLAUDE_PEER, CODEX_PEER } from "./message.js";
 import {
+  PairInUseError,
   claimRole,
   newOwnerId,
   newSessionId,
@@ -120,8 +121,6 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => shutdown(signal));
 }
 
-await router.start();
-
 // Local HTTP ingress for the codex-side send_to_claude tool. Codex messages
 // cross the bridge only through here — deliberate tool calls, never codex's
 // ordinary replies. The bearer token (published via the pair file, which is
@@ -142,7 +141,7 @@ const ingress = createServer((req, res) => {
   }
   let body = "";
   req.on("data", (chunk: Buffer) => (body += chunk.toString()));
-  req.on("end", () => {
+  req.on("end", async () => {
     let parsed: { text?: unknown; reply_to?: unknown };
     try {
       parsed = JSON.parse(body) as { text?: unknown; reply_to?: unknown };
@@ -156,7 +155,7 @@ const ingress = createServer((req, res) => {
     }
     const replyTo =
       typeof parsed.reply_to === "string" ? parsed.reply_to : codex.takeReplyContext();
-    const result = router.submit({
+    const result = await router.sendNow({
       from: CODEX_PEER,
       to: CLAUDE_PEER,
       body: parsed.text,
@@ -171,13 +170,25 @@ const address = ingress.address();
 const ingressUrl =
   typeof address === "object" && address !== null ? `http://127.0.0.1:${address.port}` : undefined;
 if (ingressUrl !== undefined && pairName !== undefined && pairOwner !== undefined) {
-  const registered = registerBridge(pairName, pairOwner, { url: ingressUrl, token, pid: process.pid });
-  if (registered === undefined) {
-    throw new Error(`pair ${JSON.stringify(pairName)} was replaced before its bridge registered`);
+  // Reserve the route before exposing a send tool or joining the Codex thread.
+  // A second process must not create a one-way connection to the same peer.
+  try {
+    const registered = registerBridge(pairName, pairOwner, { url: ingressUrl, token, pid: process.pid });
+    if (registered === undefined) {
+      throw new Error(`pair ${JSON.stringify(pairName)} was replaced before its bridge registered`);
+    }
+  } catch (error) {
+    ingress.close();
+    if (!(error instanceof PairInUseError)) throw error;
+    log(error.message);
+    process.exitCode = 1;
   }
 }
 
-log(
-  `bridging claude <-> codex (${pairName !== undefined ? `pair "${pairName}"` : (resolveUrl() ?? "no codex endpoint yet")}` +
-    `${ingressUrl !== undefined ? `, codex tool ingress ${ingressUrl}` : ""})`,
-);
+if (ingress.listening) {
+  await router.start();
+  log(
+    `bridging claude <-> codex (${pairName !== undefined ? `pair "${pairName}"` : (resolveUrl() ?? "no codex endpoint yet")}` +
+      `${ingressUrl !== undefined ? `, codex tool ingress ${ingressUrl}` : ""})`,
+  );
+}

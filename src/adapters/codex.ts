@@ -1,4 +1,5 @@
 import WebSocket from "ws";
+import { REDPHONE_VERSION } from "../version.js";
 import type { AdapterContext, PeerAdapter } from "../adapter.js";
 import type { AgentMessage } from "../message.js";
 import { CODEX_PEER } from "../message.js";
@@ -219,7 +220,7 @@ export class CodexAdapter implements PeerAdapter {
 
   private async handshake(ws: WebSocket, ctx: AdapterContext): Promise<void> {
     await this.request("initialize", {
-      clientInfo: { name: "redphone", version: "0.1.0" },
+      clientInfo: { name: "redphone", version: REDPHONE_VERSION },
       capabilities: { experimentalApi: true },
     });
     this.notifyServer("initialized", {});

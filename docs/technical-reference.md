@@ -74,9 +74,11 @@ added later.
   (scoped to that app-server, not the user's global codex config). It gives
   codex's agent a `send_to_claude` tool that forwards to the bridge's
   localhost HTTP ingress, authenticated with a per-session token published
-  in the pair file.
+  in the pair file. The bridge waits for the MCP transport write before
+  reporting success. An uninitialized channel or a failed write returns an
+  error to the tool without leaving a copy queued for later delivery.
 - **Router** (`src/router.ts`): mints message ids and timestamps, tracks
-  reply chains, and queues messages while a peer is disconnected. Reply
+  reply chains, and queues messages while Codex is disconnected. Reply
   chains are tracked across both sides (codex's answers link to the last
   injected message; a human typing in the Codex TUI resets the chain), so
   hop counts stay meaningful — but nothing is dropped unless an opt-in cap
@@ -113,6 +115,20 @@ rejected instead of rewritten. Generated Claude configuration files are unique
 to the managed session. User-facing MCP entry names use the first eight UUID
 characters (for example, `redphone-54d6ac6c`), while registry ownership and
 cleanup continue to use the full session and owner UUIDs.
+
+Claude Code can reuse one launcher's generated MCP configuration in a
+background continuation without enabling channel notifications in that
+process. Redphone reserves the route under the pair lock before starting
+either adapter. A second bridge for the same owner exits if the original
+bridge process is still alive. It cannot send into Codex, take over the
+original route, or remove the route on exit. A new bridge can register
+after the original process exits, including after an unclean shutdown.
+
+The destination remains the original interactive session. To resume a
+two-way conversation after moving work into a background session, return
+to the interactive session or open a fresh pair with `redphone start`.
+Use `redphone --version` to check the installed release. Restart both
+terminals after updating so both sides load the new code.
 
 Sessions started in the same folder see each other's file changes immediately
 and should avoid concurrent edits. Sessions explicitly started in different
@@ -153,8 +169,10 @@ flag is still required to run it.
 - Channels are a research preview; the contract may change. Team/Enterprise
   orgs must enable channels, and they require Anthropic auth (not
   Bedrock/Vertex).
-- Channel notifications are fire-and-forget: if the session wasn't started
-  with the channel flag, events drop silently.
+- Claude Code [does not acknowledge channel events](https://code.claude.com/docs/en/channels-reference#notification-format).
+  A session without an enabled channel can silently drop them. A successful
+  tool result includes a message ID and `receipt unconfirmed`. Ask Claude
+  for a reply over Redphone when you need confirmation.
 - Events queue while Claude is busy and are delivered together on the next
   turn.
 - Delivery is at-least-once across an ambiguous app-server transport failure.

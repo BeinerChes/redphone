@@ -59,6 +59,31 @@ export class Router {
   }
 
   submit(draft: DraftMessage): SubmitResult {
+    const result = this.prepare(draft);
+    if (result.ok) {
+      this.enqueue(result.message);
+      void this.flush(result.message.to);
+    }
+    return result;
+  }
+
+  /** A stdio channel cannot reconnect after its process exits. Report write
+   * failures to the caller instead of leaving an invisible retry in memory. */
+  async sendNow(draft: DraftMessage): Promise<SubmitResult> {
+    const adapter = this.adapters.get(draft.to);
+    if (!adapter?.connected) return { ok: false, reason: `${draft.to} channel is not ready` };
+    const result = this.prepare(draft);
+    if (!result.ok) return result;
+    try {
+      await adapter.deliver(result.message);
+      return result;
+    } catch (error) {
+      this.log(`write to ${draft.to} failed for ${result.message.id}: ${String(error)}`);
+      return { ok: false, reason: `write to ${draft.to} failed, receipt unknown` };
+    }
+  }
+
+  private prepare(draft: DraftMessage): SubmitResult {
     if (!this.adapters.has(draft.to)) {
       return { ok: false, reason: `unknown peer "${draft.to}"` };
     }
@@ -81,8 +106,6 @@ export class Router {
 
     const message = createMessage(draft, hopCount);
     this.rememberHop(message.id, hopCount);
-    this.enqueue(message);
-    void this.flush(message.to);
     return { ok: true, message };
   }
 
@@ -117,7 +140,8 @@ export class Router {
         if (!message) break;
         try {
           await adapter.deliver(message);
-          queue.shift();
+          // Overflow may already have evicted this item during the await.
+          if (queue[0] === message) queue.shift();
         } catch (err) {
           this.log(`deliver to ${to} failed, keeping queued: ${String(err)}`);
           break;

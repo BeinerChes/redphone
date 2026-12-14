@@ -1,6 +1,6 @@
 {
   "name": "redphone",
   "description": "Two-way channel bridging a Claude Code session with a Codex app-server thread. Both terminals stay interactive.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "keywords": ["channel", "mcp", "codex", "bridge", "redphone"]
 }

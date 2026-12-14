@@ -323,7 +323,9 @@ export function removeRole(name: string, role: PairRoleName, owner: PairOwner): 
   });
 }
 
-/** Register the bridge only for the Claude launcher which owns this session. */
+/** Claude can reuse a launcher's MCP config in a background process without
+ * enabling the channel there. Only the first live bridge may own the route.
+ * Check and publish under the same lock, including on concurrent starts. */
 export function registerBridge(
   name: string,
   owner: PairOwner,
@@ -334,6 +336,18 @@ export function registerBridge(
   return withPairLock(name, (path) => {
     const pair = readPairPath(path);
     if (pair?.sessionId !== owner.sessionId || pair.claude?.ownerId !== owner.ownerId) return undefined;
+    const active = pair.bridge;
+    if (
+      active?.sessionId === owner.sessionId &&
+      active.ownerId === owner.ownerId &&
+      active.pid !== bridge.pid &&
+      pidAlive(active.pid)
+    ) {
+      throw new PairInUseError(
+        `pair ${JSON.stringify(name)} already has a live Claude bridge (pid ${active.pid}). ` +
+          "Use the original interactive Claude session for Redphone.",
+      );
+    }
     pair.bridge = { ...bridge, ...owner };
     writePairUnlocked(path, pair);
     return pair;

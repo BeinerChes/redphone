@@ -1,4 +1,4 @@
-export const REDPHONE_VERSION = "0.1.0";
+export { REDPHONE_VERSION } from "./version.js";
 
 export {
   REDPHONE_PROTOCOL_VERSION,

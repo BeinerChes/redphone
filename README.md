@@ -9,18 +9,33 @@ Both conversations stay interactive and under your control. Regular replies
 stay where they are; an agent crosses the bridge only when it deliberately
 sends a message.
 
-## Start
+## Install or update
 
 You need Node.js 20+, Claude Code 2.1.80+ (channels research preview), and the
 Codex CLI.
 
+Finish any work in the old pair and exit both terminals. Run these commands
+in PowerShell, Command Prompt, or a Unix shell to install the prebuilt
+[v0.2.0 release](https://github.com/BeinerChes/redphone/releases/tag/v0.2.0).
+
 ```bash
-npm install
+npm install --global https://github.com/BeinerChes/redphone/releases/download/v0.2.0/redphone-0.2.0.tgz
+redphone --version
+```
+
+Check that the command prints `0.2.0`. New sessions load the updated bridge.
+If you prefer to keep an existing `npm link` to a development checkout,
+update the checkout to the release tag and build in the repository instead.
+
+```bash
+npm ci
 npm run build
 npm link
 ```
 
-Then run Redphone from your project:
+## Start
+
+Run Redphone from your project.
 
 ```bash
 cd my-project
@@ -49,10 +64,14 @@ left by an unclean exit.
 
 ## Collaborate
 
-Talk to either agent as usual. Ask it to involve the other, or let it reach
-across the bridge when a second perspective would help. Messages are clearly
-labeled, wait safely while the other agent is busy, and are never forwarded
-automatically.
+Talk to either agent as usual. To check the connection, ask Codex to send a
+short code to Claude over Redphone and have Claude echo it back over Redphone.
+A successful channel write alone cannot confirm that Claude saw the message.
+
+Keep the original interactive Claude session open for two-way messaging.
+Background sessions that inherit the same configuration cannot take over its
+connection. If you move the whole conversation to the background, return to
+the original session or start a fresh pair to resume the exchange.
 
 ## Learn more
 

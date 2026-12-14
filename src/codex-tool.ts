@@ -11,6 +11,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { PairBridge } from "./pairs.js";
 import { onlyBridge, readPair } from "./pairs.js";
+import { REDPHONE_VERSION } from "./version.js";
 
 function findBridge(): PairBridge | { error: string } {
   const name = process.env["REDPHONE_PAIR"];
@@ -34,7 +35,7 @@ function findBridge(): PairBridge | { error: string } {
 }
 
 const mcp = new Server(
-  { name: "redphone", version: "0.1.0" },
+  { name: "redphone", version: REDPHONE_VERSION },
   {
     capabilities: { tools: {} },
     instructions:
@@ -49,8 +50,8 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "send_to_claude",
       description:
-        "Send a message to the bridged claude-code session. Only messages sent with " +
-        "this tool reach claude; ordinary replies in this conversation do not.",
+        "Send to the original interactive Claude session. Success reports a channel write. " +
+        "Ask for a reply when receipt matters. Ordinary replies stay local.",
       inputSchema: {
         type: "object",
         properties: {
@@ -98,7 +99,9 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
         isError: true,
       };
     }
-    return { content: [{ type: "text", text: `delivered to claude (msg_id: ${data.msgId})` }] };
+    return {
+      content: [{ type: "text", text: `sent to Claude channel (msg_id: ${data.msgId}), receipt unconfirmed` }],
+    };
   } catch (err) {
     return {
       content: [
